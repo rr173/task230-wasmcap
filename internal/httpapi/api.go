@@ -1,206 +1,262 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
-
-	"task230-signlang/internal/metrics"
-	"task230-signlang/internal/model"
-	"task230-signlang/internal/service"
+	"task230-wasmcap/internal/model"
+	"task230-wasmcap/internal/policy"
+	"task230-wasmcap/internal/service"
 )
 
-// API wires the service layer to an HTTP router rooted at /api.
 type API struct {
 	svc *service.Service
-	m   *metrics.Metrics
+	mux *http.ServeMux
 }
 
-// New builds the API handler.
-func New(svc *service.Service, m *metrics.Metrics) *API {
-	return &API{svc: svc, m: m}
+func New(svc *service.Service) *API {
+	a := &API{svc: svc, mux: http.NewServeMux()}
+	a.routes()
+	return a
+}
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) { a.mux.ServeHTTP(w, r) }
+
+func (a *API) routes() {
+	a.mux.HandleFunc("POST /api/modules", a.createModule)
+	a.mux.HandleFunc("GET /api/modules", a.listModules)
+	a.mux.HandleFunc("GET /api/modules/{id}", a.getModule)
+	a.mux.HandleFunc("POST /api/modules/{id}/parse", a.parseModule)
+	a.mux.HandleFunc("GET /api/modules/{id}/imports", a.listImports)
+	a.mux.HandleFunc("GET /api/modules/{id}/functions", a.listFunctions)
+	a.mux.HandleFunc("GET /api/modules/{id}/edges", a.listEdges)
+	a.mux.HandleFunc("GET /api/modules/{id}/graph", a.graph)
+	a.mux.HandleFunc("POST /api/modules/{id}/policies", a.createPolicy)
+	a.mux.HandleFunc("GET /api/modules/{id}/policies", a.listPolicies)
+	a.mux.HandleFunc("POST /api/policies/{id}/activate", a.activatePolicy)
+	a.mux.HandleFunc("POST /api/modules/{id}/analyze", a.analyze)
+	a.mux.HandleFunc("GET /api/modules/{id}/analysis", a.latestAnalysis)
+	a.mux.HandleFunc("GET /api/analyses/{id}", a.analysis)
+	a.mux.HandleFunc("GET /api/modules/{id}/findings", a.findings)
+	a.mux.HandleFunc("POST /api/findings/{id}/acknowledge", a.acknowledge)
+	a.mux.HandleFunc("POST /api/findings/{id}/suppress", a.suppress)
+	a.mux.HandleFunc("GET /api/modules/{id}/capabilities", a.capabilities)
+	a.mux.HandleFunc("POST /api/modules/{id}/proofs", a.createProof)
+	a.mux.HandleFunc("GET /api/modules/{id}/proofs", a.proofs)
+	a.mux.HandleFunc("GET /api/proofs/{id}", a.proof)
+	a.mux.HandleFunc("POST /api/modules/{id}/seal", a.seal)
+	a.mux.HandleFunc("GET /api/stats", a.stats)
+	a.mux.HandleFunc("GET /api/health", a.health)
+	a.mux.HandleFunc("GET /api/selfcheck", a.selfcheck)
 }
 
-// ServeHTTP implements http.Handler with a /api subtree.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/samples", a.createSample)
-	mux.HandleFunc("GET /api/samples", a.listSamples)
-	mux.HandleFunc("GET /api/samples/{id}", a.getSample)
-	mux.HandleFunc("POST /api/samples/{id}/speakers", a.addSpeaker)
-	mux.HandleFunc("GET /api/samples/{id}/frames", a.listFrames)
-	mux.HandleFunc("GET /api/samples/{id}/suggest-spans", a.suggestSpans)
-	mux.HandleFunc("POST /api/samples/{id}/segments", a.createSegment)
-	mux.HandleFunc("GET /api/samples/{id}/segments", a.listSegments)
-	mux.HandleFunc("GET /api/samples/{id}/boundary-stats", a.boundaryStats)
-	mux.HandleFunc("POST /api/segments/{id}/opinions", a.submitOpinion)
-	mux.HandleFunc("POST /api/segments/{id}/adjudicate", a.adjudicate)
-	mux.HandleFunc("GET /api/samples/{id}/divergence", a.divergence)
-	mux.HandleFunc("POST /api/samples/{id}/corpus/freeze", a.freezeCorpus)
-	mux.HandleFunc("GET /api/samples/{id}/corpus", a.listCorpus)
-	mux.HandleFunc("GET /api/metrics", a.metrics)
-	mux.HandleFunc("GET /api/selfcheck", a.selfCheck)
-	mux.ServeHTTP(w, r)
-}
-
-func (a *API) createSample(w http.ResponseWriter, r *http.Request) {
-	var req model.CreateSampleReq
+func (a *API) createModule(w http.ResponseWriter, r *http.Request) {
+	var req model.CreateModuleRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
+		writeError(w, model.ErrInvalid)
 		return
 	}
-	sm, _, err := a.svc.ImportSample(r.Context(), req.Name, req.Language, req.FrameRate, req.FrameCount, req.Source, nil)
+	m, err := a.svc.CreateModule(r.Context(), req.Name, req.Source)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, sm)
+	writeJSON(w, 201, m)
 }
-
-func (a *API) listSamples(w http.ResponseWriter, r *http.Request) {
-	list, err := a.svc.ListSamples(r.Context())
+func (a *API) listModules(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Modules(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"samples": list})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) getSample(w http.ResponseWriter, r *http.Request) {
-	sm, err := a.svc.GetSample(r.Context(), idParam(r, "id"))
+func (a *API) getModule(w http.ResponseWriter, r *http.Request) {
+	m, err := a.svc.Module(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, sm)
+	writeJSON(w, 200, m)
 }
-
-func (a *API) addSpeaker(w http.ResponseWriter, r *http.Request) {
-	var req model.AddSpeakerReq
+func (a *API) parseModule(w http.ResponseWriter, r *http.Request) {
+	err := a.svc.ParseModule(r.Context(), model.ID(r.PathValue("id")))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "parsed"})
+}
+func (a *API) listImports(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Imports(r.Context(), model.ID(r.PathValue("id")))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (a *API) listFunctions(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Functions(r.Context(), model.ID(r.PathValue("id")))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (a *API) listEdges(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Edges(r.Context(), model.ID(r.PathValue("id")))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+func (a *API) graph(w http.ResponseWriter, r *http.Request) {
+	id := model.ID(r.PathValue("id"))
+	f, err := a.svc.Functions(r.Context(), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	e, err := a.svc.Edges(r.Context(), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"functions": f, "edges": e})
+}
+func (a *API) createPolicy(w http.ResponseWriter, r *http.Request) {
+	var req model.CreatePolicyRequest
 	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
+		writeError(w, model.ErrInvalid)
 		return
 	}
-	sp, err := a.svc.AddSpeaker(r.Context(), idParam(r, "id"), req.Label, req.Role)
+	p, err := a.svc.CreatePolicy(r.Context(), model.ID(r.PathValue("id")), policy.Rules{Allow: req.Allow, Deny: req.Deny, RejectUnknown: req.RejectUnknown})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, sp)
+	writeJSON(w, 201, p)
 }
-
-func (a *API) listFrames(w http.ResponseWriter, r *http.Request) {
-	frames, err := a.svc.ListFrames(r.Context(), idParam(r, "id"))
+func (a *API) listPolicies(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Policies(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"frames": frames})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) suggestSpans(w http.ResponseWriter, r *http.Request) {
-	spans, err := a.svc.SuggestSpans(r.Context(), idParam(r, "id"), 8)
+func (a *API) activatePolicy(w http.ResponseWriter, r *http.Request) {
+	if err := a.svc.ActivatePolicy(r.Context(), model.ID(r.PathValue("id"))); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "active"})
+}
+func (a *API) analyze(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Analyze(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"spans": spans})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) createSegment(w http.ResponseWriter, r *http.Request) {
-	var req model.CreateSegmentReq
-	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
-		return
-	}
-	gs, err := a.svc.ProposeSegment(r.Context(), idParam(r, "id"), model.ID(req.AuthorID), req.StartFrame, req.EndFrame, req.Semantic, req.NonHand)
+func (a *API) latestAnalysis(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.LatestAnalysis(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, gs)
+	writeJSON(w, 200, v)
 }
-
-func (a *API) listSegments(w http.ResponseWriter, r *http.Request) {
-	segs, err := a.svc.ListSegments(r.Context(), idParam(r, "id"))
+func (a *API) analysis(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Analysis(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"segments": segs})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) boundaryStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := a.svc.BoundaryStats(r.Context(), idParam(r, "id"))
+func (a *API) findings(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Findings(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, stats)
+	writeJSON(w, 200, v)
 }
-
-func (a *API) submitOpinion(w http.ResponseWriter, r *http.Request) {
-	var req model.SubmitOpinionReq
-	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
+func (a *API) acknowledge(w http.ResponseWriter, r *http.Request) {
+	a.updateFinding(w, r, model.FindingAcknowledged)
+}
+func (a *API) suppress(w http.ResponseWriter, r *http.Request) {
+	a.updateFinding(w, r, model.FindingSuppressed)
+}
+func (a *API) updateFinding(w http.ResponseWriter, r *http.Request, status string) {
+	if err := a.svc.ResolveFinding(r.Context(), model.ID(r.PathValue("id")), status); err != nil {
+		writeError(w, err)
 		return
 	}
-	ops, err := a.svc.SubmitOpinion(r.Context(), idParam(r, "id"), model.ID(req.AuthorID), req.StartFrame, req.EndFrame, req.Semantic, req.Rationale)
+	writeJSON(w, 200, map[string]string{"status": status})
+}
+func (a *API) capabilities(w http.ResponseWriter, r *http.Request) { a.latestCapabilities(w, r) }
+func (a *API) latestCapabilities(w http.ResponseWriter, r *http.Request) {
+	a0, err := a.svc.LatestAnalysis(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"opinions": ops})
-}
-
-func (a *API) adjudicate(w http.ResponseWriter, r *http.Request) {
-	var req model.AdjudicateReq
-	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
+	var values []string
+	if err = json.Unmarshal([]byte(a0.CapabilityJSON), &values); err != nil {
+		writeError(w, err)
 		return
 	}
-	adj, err := a.svc.Adjudicate(r.Context(), idParam(r, "id"), model.ID(req.ChosenOpID), req.Adjudicator, req.StartFrame, req.EndFrame, req.Semantic, req.Rationale)
+	writeJSON(w, 200, map[string]any{"capabilities": values, "analysis_id": a0.ID})
+}
+func (a *API) createProof(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.CreateProof(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, adj)
+	writeJSON(w, 201, v)
 }
-
-func (a *API) divergence(w http.ResponseWriter, r *http.Request) {
-	n, err := a.svc.DivergenceCount(r.Context(), idParam(r, "id"))
+func (a *API) proofs(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Proofs(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"divergence": n})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) freezeCorpus(w http.ResponseWriter, r *http.Request) {
-	var req model.FreezeCorpusReq
-	if err := readJSON(r, &req); err != nil {
-		writeError(w, model.ErrInvalidArgument)
-		return
-	}
-	cv, err := a.svc.FreezeCorpus(r.Context(), idParam(r, "id"), req.Snapshot)
+func (a *API) proof(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Proof(r.Context(), model.ID(r.PathValue("id")))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, cv)
+	writeJSON(w, 200, v)
 }
-
-func (a *API) listCorpus(w http.ResponseWriter, r *http.Request) {
-	list, err := a.svc.ListCorpusVersions(r.Context(), idParam(r, "id"))
+func (a *API) seal(w http.ResponseWriter, r *http.Request) {
+	if err := a.svc.Seal(r.Context(), model.ID(r.PathValue("id"))); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": model.ModuleSealed})
+}
+func (a *API) stats(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Stats(r.Context())
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"versions": list})
+	writeJSON(w, 200, v)
 }
-
-func (a *API) metrics(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.m.Snapshot())
+func (a *API) health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]string{"status": "ok", "service": "wasmcap"})
 }
-
-func (a *API) selfCheck(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+func (a *API) selfcheck(w http.ResponseWriter, r *http.Request) {
+	v, err := a.svc.Stats(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"status": "ok", "stats": v})
 }

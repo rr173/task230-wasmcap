@@ -1,53 +1,42 @@
-基于 Go 实现的手语视频动作边界标注 Web 项目，一款后端服务，完成视频帧级动作起止边界标注、多人标注意见分歧裁决与不可变语料版本冻结。
+基于 Go 实现的 WebAssembly 模块能力边界验证纯后端服务，解析调用图并生成宿主能力越界路径与不可变证明。
 
 # BENZHI 评测说明
 
-本说明供评测系统（benzhi）使用，描述构建、运行与自检契约。
+## 项目类型与能力
 
-## 项目类型
+这是纯后端运行时分析服务，不是管理后台、工单系统或图形模拟器。服务接收模块语义描述，校验导入项和直接/间接调用边，沿导出入口计算可达能力闭包，再根据 allow/deny/unknown 策略生成发现和 SHA-256 能力证明。
 
-手语视频动作边界标注台：面向手语语言学研究者，对视频帧、手部轨迹与语义单位进行动作边界标注、重叠表达标记、多人分歧裁决，并冻结为不可变语料版本。
-
-## 标准构建命令
+## 标准构建、测试和启动命令
 
 ```bash
-CGO_ENABLED=0 GOTOOLCHAIN=local go build -o signlang ./cmd/signlang
+CGO_ENABLED=0 GOTOOLCHAIN=local go build ./...
+CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./...
+CGO_ENABLED=0 GOTOOLCHAIN=local go test ./...
+CGO_ENABLED=0 GOTOOLCHAIN=local go build -o wasmcap ./cmd/wasmcap
+./wasmcap --smoke-test
+./wasmcap --addr :8080 --db ./wasmcap.db
 ```
 
-环境固定：Go 1.26.3，`CGO_ENABLED=0`，SQLite 使用纯 Go 驱动 `modernc.org/sqlite`（无需 CGO）。
-
-## 运行与 API
+启动后真实服务入口为 `http://localhost:8080`，API 前缀为 `/api`。健康检查：
 
 ```bash
-./signlang --addr :8080 --db signlang.db
+curl http://localhost:8080/api/health
+curl http://localhost:8080/api/selfcheck
 ```
 
-- HTTP 路由统一前缀 `/api`，根路径 `/` 提供逐帧标注单页 UI。
-- 主要 API：
-  - `POST /api/samples` 导入视频样本
-  - `POST /api/samples/{id}/speakers` 登记说话人
-  - `GET /api/samples/{id}/frames` 列出帧
-  - `GET /api/samples/{id}/suggest-spans` 按手部可见帧建议候选边界
-  - `POST /api/samples/{id}/segments` 提交动作段
-  - `GET /api/samples/{id}/segments`、`/boundary-stats`
-  - `POST /api/segments/{id}/opinions` 提交分歧意见
-  - `POST /api/segments/{id}/adjudicate` 裁决
-  - `GET /api/samples/{id}/divergence` 分歧计数
-  - `POST /api/samples/{id}/corpus/freeze` 冻结语料版本
-  - `GET /api/metrics`、`GET /api/selfcheck`
+## 核心自检
 
-## Docker 双架构
+`--smoke-test` 不依赖外部服务，会在临时 SQLite 文件中执行：创建模块、解析导入/函数/直接与间接调用边、激活 deny 策略、计算能力路径、生成越界发现、发布证明、关闭并重新打开同一数据库，并核对模块、图、发现、证明和根哈希均可恢复。
 
-评测镜像由 `benzhi.Dockerfile` 构建，ENTRYPOINT 为 `/signlang`，默认 CMD 启动长驻 HTTP 服务。镜像需支持 `linux/amd64` 与 `linux/arm64` 双架构。
+## Docker 契约
 
-## --smoke-test 契约（Docker 门禁唯一判据）
+使用仓库内 `benzhi.Dockerfile` 和 `build_benzhi_docker.sh`，不要使用项目自带的其他 Dockerfile 作为 Benzhi 构建入口：
 
 ```bash
-./signlang --smoke-test
+bash build_benzhi_docker.sh wasmcap linux/amd64
+docker run --rm wasmcap --smoke-test
+bash build_benzhi_docker.sh wasmcap linux/arm64
+docker run --rm wasmcap --smoke-test
 ```
 
-该命令不启动长驻服务，而是：导入样本 → 双人标注产生分歧 → 提交意见 → 裁决 → 冻结语料版本 → **关闭并重新打开同一 SQLite 数据库验证持久化与重启恢复**，最后以退出码 0 结束并打印 `smoke test passed: ...`。Docker 门禁对两平台分别执行 `docker buildx build --load` + `docker run --smoke-test`，均需 exit 0。
-
-## 持久化与重启恢复
-
-SQLite 持久化样本、帧、动作段、意见、裁决与语料版本；服务重启后通过 `Recover` 恢复导入中样本状态。同一帧摘要幂等，冻结语料版本不可覆盖（仅生成替代版本）。
+构建器固定为 `docker.m.daocloud.io/library/golang:1.26.3-bookworm`，运行时固定为 `docker.m.daocloud.io/library/alpine:3.20`，CGO 关闭并使用 Go module mode。

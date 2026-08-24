@@ -1,47 +1,41 @@
-# 手语视频动作边界标注台 (task230-signlang)
+# WebAssembly 模块能力边界验证服务
 
-面向手语语言学研究者，对视频帧、手部轨迹与语义单位进行动作边界标注、重叠表达标记、多人分歧裁决，并冻结为不可变语料版本。
+这是一个基于 Go 的纯后端运行时验证服务：解析 WebAssembly 模块描述中的导入项、导出入口、直接/间接调用边，计算可达宿主能力闭包，并按 allow/deny 策略生成越界路径和不可变能力证明。
 
-## 业务闭环
+## 核心闭环
 
-导入视频帧摘要与说话人 → 系统按手部可见帧建议候选动作段 → 标注者调整边界、添加语义标签 → 多人对同一动作段提交分歧意见 → 裁决者采纳边界并发布语料版本（旧版本保留为替代）。
+上传模块描述 → 解析模块图 → 创建并激活能力策略 → 分析可达调用路径 → 生成越界发现 → 发布能力证明 → 封存模块并支持重启恢复。
 
-## 核心状态机
+## 模块描述
 
-- 视频样本：`importing → annotating → adjudicating → published → sealed`
-- 动作段：`candidate → annotated / overlapping / invalid`
-- 标注意见：`draft → submitted → conflict → adjudicated`
-- 语料版本：`editing → shared → frozen → superseded`
+服务接收 JSON 描述，表达 WASM 运行时分析所需的语义对象：
 
-## 关键不变量
+```json
+{
+  "imports": [{"namespace":"host","name":"log","kind":"func","capability":"io.write"}],
+  "functions": [{"name":"main","exported":true,"entry":true},{"name":"helper"}],
+  "edges": [{"from":"main","to":"helper","kind":"direct","site":"main:0"},{"from":"helper","to":"host.log","kind":"direct","site":"helper:1"}]
+}
+```
 
-- 帧序号不得倒退；同一 (sample, index) 幂等。
-- 动作段起止帧必须合法（start ≤ end，且不超过帧数）。
-- 冻结语料版本不可覆盖，仅生成替代版本。
-- 分歧保留各方原意见，裁决前不得静默合并。
+`kind=indirect` 的边可以通过 `targets` 声明间接调用表目标。解析阶段会拒绝未知目标、重复边、空入口和非法导入。
 
 ## 标准命令
 
 ```bash
-CGO_ENABLED=0 GOTOOLCHAIN=local go build ./...
-CGO_ENABLED=0 GOTOOLCHAIN=local go vet   ./...
-CGO_ENABLED=0 GOTOOLCHAIN=local go test  ./...
-./signlang --smoke-test          # 离线端到端自检
-./signlang --addr :8080 --db signlang.db   # 长驻服务（根路径为标注 UI）
+GOTOOLCHAIN=local go build ./...
+GOTOOLCHAIN=local go vet ./...
+GOTOOLCHAIN=local go test ./...
+GOTOOLCHAIN=local go run ./cmd/wasmcap --smoke-test
+GOTOOLCHAIN=local go run ./cmd/wasmcap --addr :8080 --db ./wasmcap.db
 ```
 
-## 目录结构
+`--smoke-test` 使用临时 SQLite 文件完成上传、解析、策略激活、调用图分析、越界发现、证明发布、关闭数据库、重新打开并核对证明哈希的端到端自检。
 
-```
-cmd/signlang/main.go       入口（--smoke-test / --addr / --db）
-internal/model             实体与错误
-internal/store             SQLite 持久化（建表迁移 + CRUD）
-internal/sample            样本与帧、候选边界建议
-internal/gesture           动作段与重叠检测
-internal/conflict          分歧与裁决
-internal/corpus            语料快照与冻结
-internal/service          业务编排
-internal/httpapi          /api 路由
-internal/webui            逐帧标注单页
-internal/demo             端到端自检种子
-```
+## API
+
+服务使用 `/api` 前缀，包含模块创建/解析、导入/函数/边/图查询、策略创建与激活、分析、发现确认或抑制、能力闭包、证明发布与查询、封存、统计、健康和自检等 25 条路由。
+
+## 持久化
+
+SQLite 使用 WAL 和单写连接，保存模块、导入项、函数、调用边、策略、分析、发现和证明。模块摘要、策略版本和证明版本均有唯一约束；发布证明不被后续分析覆盖，后续变化生成新版本。

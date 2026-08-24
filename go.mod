@@ -1,4 +1,4 @@
-module task230-signlang
+module task230-wasmcap
 
 go 1.26.3
 

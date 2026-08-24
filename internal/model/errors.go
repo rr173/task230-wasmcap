@@ -2,22 +2,15 @@ package model
 
 import "errors"
 
-// Domain errors shared across layers. They are returned by store/service and
-// translated into HTTP status codes by the httpapi layer.
 var (
-	ErrNotFound        = errors.New("resource not found")
-	ErrAlreadyExists   = errors.New("resource already exists")
-	ErrInvalidArgument = errors.New("invalid argument")
-	ErrConflict        = errors.New("concurrent edit conflict")
-	ErrFrozen          = errors.New("resource is frozen and cannot be modified")
-	ErrBadTransition   = errors.New("illegal state transition")
-	ErrOutOfRange      = errors.New("frame index out of range")
-	ErrStaleVersion    = errors.New("base version is stale")
-	ErrUnknownSpeaker  = errors.New("unknown speaker")
-	ErrFrameBackwards  = errors.New("frame order must not go backwards")
+	ErrNotFound      = errors.New("resource not found")
+	ErrConflict      = errors.New("resource conflict")
+	ErrInvalid       = errors.New("invalid module description")
+	ErrDuplicate     = errors.New("duplicate resource")
+	ErrBadTransition = errors.New("illegal state transition")
+	ErrSealed        = errors.New("module is sealed")
+	ErrPolicyMissing = errors.New("active policy missing")
+	ErrAnalysisBusy  = errors.New("analysis already running")
+	ErrUnknownTarget = errors.New("call edge target is unknown")
+	ErrEmptyEntry    = errors.New("module has no exported entry")
 )
-
-// IsNotFound reports whether err is (or wraps) ErrNotFound.
-func IsNotFound(err error) bool {
-	return errors.Is(err, ErrNotFound)
-}

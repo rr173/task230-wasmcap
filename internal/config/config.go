@@ -1,22 +1,21 @@
 package config
 
-import "time"
+import "flag"
 
-// Config holds runtime tunables for the sign-language annotation workbench.
+// Config contains the runtime settings used by the service and smoke test.
 type Config struct {
-	Addr         string
-	DBPath       string
-	SmokeTest    bool
-	MaxFrameGap  int // max allowed gap (frames) when suggesting candidate spans
-	IdleTimeout  time.Duration
+	Addr      string
+	DBPath    string
+	SmokeTest bool
 }
 
-// Default returns the production default configuration.
-func Default() Config {
-	return Config{
-		Addr:        ":8080",
-		DBPath:      "task230-signlang.db",
-		MaxFrameGap: 8,
-		IdleTimeout: 30 * time.Second,
-	}
+// Parse reads the small, portable command-line contract used by Docker and local runs.
+func Parse(args []string) Config {
+	fs := flag.NewFlagSet("wasmcap", flag.ContinueOnError)
+	cfg := Config{Addr: ":8080", DBPath: "wasmcap.db"}
+	fs.StringVar(&cfg.Addr, "addr", cfg.Addr, "HTTP listen address")
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.BoolVar(&cfg.SmokeTest, "smoke-test", false, "run the offline end-to-end self-check")
+	_ = fs.Parse(args)
+	return cfg
 }
