@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手语视频动作边界标注台</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif; margin: 0; background: #f5f6f8; color: #1d1f23; }
+  header { background: #2b3a55; color: #fff; padding: 14px 20px; }
+  header h1 { font-size: 17px; margin: 0; }
+  main { padding: 18px 20px; max-width: 920px; margin: 0 auto; }
+  .panel { background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  h2 { font-size: 14px; margin: 0 0 10px; color: #2b3a55; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { background: #2b3a55; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+  button.sec { background: #6b7686; }
+  pre { background: #f0f2f5; border-radius: 6px; padding: 10px; overflow: auto; font-size: 12px; max-height: 260px; }
+  label { font-size: 12px; color: #5a6472; }
+  input { padding: 6px 8px; border: 1px solid #ccd2da; border-radius: 5px; font-size: 13px; }
+  .muted { color: #8a93a0; font-size: 12px; }
+</style>
+</head>
+<body>
+<header><h1>手语视频动作边界标注台</h1></header>
+<main>
+  <div class="panel">
+    <h2>1. 导入视频样本</h2>
+    <div class="row">
+      <label>名称 <input id="name" value="demo_clip_01"></label>
+      <label>语系 <input id="lang" value="CSL"></label>
+      <label>帧率 <input id="fr" value="25" style="width:60px"></label>
+      <label>帧数 <input id="fc" value="120" style="width:70px"></label>
+      <button id="import">导入</button>
+    </div>
+    <div class="muted" id="sampleStatus">尚未导入。</div>
+  </div>
+  <div class="panel">
+    <h2>2. 候选动作段 / 标注</h2>
+    <div class="row">
+      <button id="suggest" class="sec">建议候选边界</button>
+      <label>起始帧 <input id="sf" value="10" style="width:64px"></label>
+      <label>结束帧 <input id="ef" value="40" style="width:64px"></label>
+      <label>语义 <input id="sem" value="你好"></label>
+      <label>标注者 <input id="auth" value="annotator_A" style="width:110px"></label>
+      <button id="seg">添加动作段</button>
+    </div>
+    <pre id="segOut">—</pre>
+  </div>
+  <div class="panel">
+    <h2>3. 分歧裁决 / 语料冻结</h2>
+    <div class="row">
+      <label>段ID <input id="segid" style="width:200px"></label>
+      <label>裁决者 <input id="adj" value="chief" style="width:90px"></label>
+      <button id="adjBtn" class="sec">提交裁决</button>
+      <button id="freeze">冻结语料版本</button>
+      <button id="selfcheck">自检</button>
+    </div>
+    <pre id="out2">—</pre>
+  </div>
+</main>
+<script>
+const api = async (method, path, body) => {
+  const res = await fetch(path, {method, headers: {'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined});
+  const txt = await res.text();
+  try { return JSON.parse(txt); } catch { return txt; }
+};
+let sampleId = null;
+document.getElementById('import').onclick = async () => {
+  const r = await api('POST', '/api/samples', {name: name.value, language: lang.value, frame_rate:+fr.value, frame_count:+fc.value, source:'demo'});
+  sampleId = r.id; document.getElementById('sampleStatus').textContent = '已导入: ' + r.id + ' (' + r.status + ')';
+};
+document.getElementById('suggest').onclick = async () => {
+  const r = await api('GET', '/api/samples/' + sampleId + '/suggest-spans'); document.getElementById('segOut').textContent = JSON.stringify(r, null, 2);
+};
+document.getElementById('seg').onclick = async () => {
+  const r = await api('POST', '/api/samples/' + sampleId + '/segments', {author_id: auth.value, start_frame:+sf.value, end_frame:+ef.value, semantic: sem.value, non_hand:false});
+  document.getElementById('segOut').textContent = JSON.stringify(r, null, 2);
+};
+document.getElementById('adjBtn').onclick = async () => {
+  const r = await api('POST', '/api/segments/' + segid.value + '/adjudicate', {adjudicator: adj.value, chosen_opinion_id: 'none', start_frame:+sf.value, end_frame:+ef.value, semantic: sem.value, rationale:'manual'});
+  document.getElementById('out2').textContent = JSON.stringify(r, null, 2);
+};
+document.getElementById('freeze').onclick = async () => {
+  const r = await api('POST', '/api/samples/' + sampleId + '/corpus/freeze', {}); document.getElementById('out2').textContent = JSON.stringify(r, null, 2);
+};
+document.getElementById('selfcheck').onclick = async () => {
+  const r = await api('GET', '/api/selfcheck'); document.getElementById('out2').textContent = JSON.stringify(r, null, 2);
+};
+</script>
+</body>
+</html>
