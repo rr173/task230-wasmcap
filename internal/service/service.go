@@ -155,7 +155,6 @@ func (s *Service) ResolveFinding(ctx context.Context, id model.ID, status string
 }
 
 func (s *Service) CreateProof(ctx context.Context, moduleID model.ID) (*model.Proof, error) {
-	ctx = context.Background()
 	m, err := s.st.GetModule(ctx, moduleID)
 	if err != nil {
 		return nil, err
@@ -191,6 +190,12 @@ func (s *Service) CreateProof(ctx context.Context, moduleID model.ID) (*model.Pr
 	}
 	doc, hash, err := proof.Build(m.Digest, pol.Version, keys(g.Reachable()), paths, violations)
 	if err != nil {
+		return nil, err
+	}
+	// Reject a request that the client already cancelled before the proof is
+	// published: the storage layer also honours ctx cancellation on the INSERT,
+	// but this guards the window between computing the document and writing it.
+	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
 	return s.st.CreateProof(ctx, moduleID, pol.Version, doc, hash)
