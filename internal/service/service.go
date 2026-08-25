@@ -131,7 +131,7 @@ func (s *Service) Analyze(ctx context.Context, moduleID model.ID) (*model.Analys
 	}
 	for _, v := range violations {
 		path, _ := json.Marshal(v.Path)
-		if err = s.st.CreateFinding(ctx, model.Finding{ID: model.ID(s.stableFindingID(a.ID, v.Capability, v.Kind)), ModuleID: moduleID, AnalysisID: a.ID, Capability: v.Capability, Kind: v.Kind, PathJSON: string(path), Status: model.FindingOpen, Explanation: v.Explanation}); err != nil {
+		if err = s.st.CreateFinding(ctx, model.Finding{ID: model.ID(s.stableFindingID(a.ID, v)), ModuleID: moduleID, AnalysisID: a.ID, Capability: v.Capability, Kind: v.Kind, PathJSON: string(path), Status: model.FindingOpen, Explanation: v.Explanation}); err != nil {
 			return nil, err
 		}
 	}
@@ -250,6 +250,14 @@ func keys(values map[string][]string) []string {
 	sort.Strings(out)
 	return out
 }
-func (s *Service) stableFindingID(a model.ID, cap, kind string) string {
-	return fmt.Sprintf("%s-%x", a, cap+":"+kind)
+// stableFindingID derives a deterministic finding key from the analysis and the
+// violation. It includes the reachable path's terminal node (the import) so
+// that two namespaces exposing the same capability each keep their own finding
+// instead of colliding and dropping one.
+func (s *Service) stableFindingID(a model.ID, v policy.Violation) string {
+	terminal := ""
+	if n := len(v.Path); n > 0 {
+		terminal = v.Path[n-1]
+	}
+	return fmt.Sprintf("%s-%x", a, v.Capability+":"+v.Kind+"@"+terminal)
 }

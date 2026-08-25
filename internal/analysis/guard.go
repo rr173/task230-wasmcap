@@ -22,7 +22,12 @@ func ValidateClosure(g graph.Graph, paths []graph.Path) []GuardIssue {
 	for _, entry := range g.Entries {
 		entries[entry] = true
 	}
-	seenCapabilities := map[string]bool{}
+	// A capability may be exposed by more than one namespace (e.g. host.log and
+	// wasi.log both provide io.write); those are distinct imports that must each
+	// be retained. We only flag a duplicate when the SAME reachable import is
+	// reached by more than one retained path, so the key is the path's terminal
+	// node (the import), not the capability string.
+	seenTerminals := map[string]bool{}
 	for _, path := range paths {
 		if len(path.Nodes) == 0 {
 			issues = append(issues, GuardIssue{Code: "empty_path", Detail: "capability path has no nodes"})
@@ -34,10 +39,11 @@ func ValidateClosure(g graph.Graph, paths []graph.Path) []GuardIssue {
 		if path.Capability == "" {
 			issues = append(issues, GuardIssue{Code: "missing_capability", Detail: "import path has no capability", Path: path.Nodes})
 		}
-		if seenCapabilities[path.Capability] {
+		terminal := path.Nodes[len(path.Nodes)-1]
+		if seenTerminals[terminal] {
 			issues = append(issues, GuardIssue{Code: "duplicate_capability_path", Detail: "more than one shortest path was retained for a capability", Path: path.Nodes})
 		}
-		seenCapabilities[path.Capability] = true
+		seenTerminals[terminal] = true
 		if repeated(path.Nodes) {
 			issues = append(issues, GuardIssue{Code: "cycle_in_path", Detail: "a reachable path contains a cycle", Path: path.Nodes})
 		}

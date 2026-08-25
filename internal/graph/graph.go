@@ -32,9 +32,12 @@ func Build(spec parser.ModuleSpec) Graph {
 		}
 	}
 	for _, in := range spec.Imports {
+		// Imports are keyed by their fully-qualified "namespace.name" so that
+		// two namespaces exposing the same function name remain distinct nodes,
+		// each retaining its own capability. Aliasing the bare name would
+		// collapse both imports onto a single node and lose one capability.
 		name := in.Namespace + "." + in.Name
 		g.Nodes[name] = Node{Name: name, Capability: in.Capability, Import: true}
-		g.Nodes[name] = g.Nodes[in.Name]
 	}
 	for _, edge := range spec.Edges {
 		if edge.Kind == "indirect" {
