@@ -3,9 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"task230-wasmcap/internal/model"
 	"task230-wasmcap/internal/parser"
 	"time"
+
+	"modernc.org/sqlite"
+	libsqlite "modernc.org/sqlite/lib"
 )
 
 func (s *Store) CreateModule(ctx context.Context, name, digest, source string) (*model.Module, error) {
@@ -13,9 +18,38 @@ func (s *Store) CreateModule(ctx context.Context, name, digest, source string) (
 	ts := now()
 	_, err := s.db.ExecContext(ctx, `INSERT INTO modules(id,name,digest,source,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`, id, name, digest, source, model.ModuleReceived, ts, ts)
 	if err != nil {
+		// Concurrent submissions of an identical module description compute the
+		// same digest and race on the UNIQUE(digest) constraint. Only one wins;
+		// the rest must surface a uniform "duplicate resource" result rather
+		// than leaking the raw database constraint error. Re-read the module
+		// that actually owns the digest and return it alongside ErrDuplicate.
+		if isUniqueConstraintError(err) {
+			if existing, lookupErr := s.GetModuleByDigest(ctx, digest); lookupErr == nil {
+				return existing, model.ErrDuplicate
+			}
+		}
 		return nil, err
 	}
 	return &model.Module{ID: id, Name: name, Digest: digest, Source: source, Status: model.ModuleReceived, CreatedAt: parseTime(ts), UpdatedAt: parseTime(ts)}, nil
+}
+
+// isUniqueConstraintError reports whether err is a SQLite UNIQUE or PRIMARY KEY
+// constraint violation raised by the modernc.org/sqlite driver. It matches by
+// extended result code first (the driver exposes these via *sqlite.Error.Code)
+// and falls back to a string check so a future driver shape still de-dupes.
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var serr *sqlite.Error
+	if errors.As(err, &serr) {
+		switch serr.Code() {
+		case libsqlite.SQLITE_CONSTRAINT_UNIQUE, libsqlite.SQLITE_CONSTRAINT_PRIMARYKEY:
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint failed")
 }
 
 func (s *Store) GetModule(ctx context.Context, id model.ID) (*model.Module, error) {
