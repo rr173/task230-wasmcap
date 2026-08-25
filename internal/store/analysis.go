@@ -66,6 +66,14 @@ func (s *Store) ListFindings(ctx context.Context, moduleID model.ID) ([]model.Fi
 	}
 	return out, rows.Err()
 }
+// DeleteFindingsByModule discards the findings a module accumulated under
+// earlier analyses. Each analysis run owns the findings produced by the then
+// active policy; superseded findings must not linger and surface in later
+// listings or proofs, where they would misrepresent the current policy.
+func (s *Store) DeleteFindingsByModule(ctx context.Context, moduleID model.ID) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM findings WHERE module_id=?`, moduleID)
+	return err
+}
 func (s *Store) UpdateFindingStatus(ctx context.Context, id model.ID, status string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE findings SET status=? WHERE id=?`, status, id)
 	if err != nil {

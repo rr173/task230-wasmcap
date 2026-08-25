@@ -129,6 +129,14 @@ func (s *Service) Analyze(ctx context.Context, moduleID model.ID) (*model.Analys
 	if err = s.st.FinishAnalysis(ctx, a.ID, status, string(rj), string(cj), summary); err != nil {
 		return nil, err
 	}
+	// Findings belong to the active policy at the moment of analysis. A policy
+	// change must not leave the prior run's out-of-bound findings in place, or
+	// later listings and proofs would describe the superseded policy instead of
+	// the current one. Discard everything the module accumulated so far and let
+	// the freshly evaluated violations repopulate it.
+	if err = s.st.DeleteFindingsByModule(ctx, moduleID); err != nil {
+		return nil, err
+	}
 	for _, v := range violations {
 		path, _ := json.Marshal(v.Path)
 		if err = s.st.CreateFinding(ctx, model.Finding{ID: model.ID(s.stableFindingID(a.ID, v.Capability, v.Kind)), ModuleID: moduleID, AnalysisID: a.ID, Capability: v.Capability, Kind: v.Kind, PathJSON: string(path), Status: model.FindingOpen, Explanation: v.Explanation}); err != nil {
@@ -178,16 +186,12 @@ func (s *Service) CreateProof(ctx context.Context, moduleID model.ID) (*model.Pr
 		return nil, err
 	}
 	paths := g.CapabilityPaths()
-	findings, err := s.st.ListFindings(ctx, moduleID)
-	if err != nil {
-		return nil, err
-	}
-	violations := make([]policy.Violation, 0, len(findings))
-	for _, f := range findings {
-		var p []string
-		_ = json.Unmarshal([]byte(f.PathJSON), &p)
-		violations = append(violations, policy.Violation{Capability: f.Capability, Kind: f.Kind, Path: p, Explanation: f.Explanation})
-	}
+	// The proof certifies what the active policy makes reachable; the violations
+	// it carries must come from re-evaluating that policy, not from the findings
+	// table. Findings can be acknowledged or suppressed by an operator and would
+	// otherwise let a stale or acknowledged violation leak into a freshly
+	// published proof that is meant to reflect the current policy alone.
+	violations := policy.Evaluate(paths, policy.Rules{Allow: pol.Allow, Deny: pol.Deny, RejectUnknown: pol.RejectUnknown})
 	doc, hash, err := proof.Build(m.Digest, pol.Version, keys(g.Reachable()), paths, violations)
 	if err != nil {
 		return nil, err
